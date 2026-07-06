@@ -25,6 +25,11 @@ import relay_core as core
 ADMIN_TOKEN = os.environ.get("RELAY_ADMIN_TOKEN") or os.environ.get("RELAY_TOKEN", "")
 PORT = int(os.environ.get("PORT", "8787"))
 
+
+def _scheme(host: str) -> str:
+    # localhost testing is plain HTTP; a real deployed host is HTTPS
+    return "http" if host.startswith(("localhost", "127.0.0.1")) else "https"
+
 # ── MCP tool surface (identity is the token owner, injected server-side) ──
 TOOLS = [
     {"name": "send_message", "description": "Send a chat message to a connected friend (by email).",
@@ -79,7 +84,8 @@ def mcp_call(me, name, args, host):
         return t(str(core.send_request(me, args["to"])))
     if name == "create_invite":
         inv = core.create_invite(me)
-        return t(f"Invite link (one-time): https://{host}/i/{inv['code']}\n"
+        link = f"{_scheme(host)}://{host}/i/{inv['code']}"
+        return t(f"Invite link (one-time): {link}\n"
                  f"Send it to the person you want to add. When they open it and enter "
                  f"their email, they'll be auto-connected to you.")
     return t(f"Unknown tool: {name}")
@@ -196,7 +202,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, core.respond_request(me, body.get("from", ""), accept=True))
         if u.path == "/invite":
             inv = core.create_invite(me)
-            return self._json(200, {"code": inv["code"], "link": f"https://{self._host()}/i/{inv['code']}"})
+            h = self._host()
+            return self._json(200, {"code": inv["code"], "link": f"{_scheme(h)}://{h}/i/{inv['code']}"})
         return self._json(404, {"error": "not found"})
 
     # ── MCP-over-HTTP ──
@@ -242,7 +249,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _redeem_result_page(self, res):
         host = self._host()
-        cmd = (f'claude mcp add --transport http relay https://{host}/mcp '
+        cmd = (f'claude mcp add --transport http relay {_scheme(host)}://{host}/mcp '
                f'--header "Authorization: Bearer {res["token"]}"')
         html = f"""<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
 <div style="font-family:system-ui;max-width:520px;margin:10vh auto;padding:0 20px">
