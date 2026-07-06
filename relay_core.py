@@ -8,9 +8,10 @@ confirmed friend.
 """
 import json
 import os
+import secrets
 import time
 import uuid
-from typing import List, Dict
+from typing import List, Dict, Optional
 
 STORE = os.environ.get(
     "RELAY_STORE",
@@ -24,15 +25,18 @@ def _norm(email: str) -> str:
 
 def _load() -> Dict:
     if not os.path.exists(STORE):
-        return {"messages": [], "requests": [], "friends": {}}
-    with open(STORE, "r") as f:
-        try:
-            data = json.load(f)
-        except json.JSONDecodeError:
-            data = {}
+        data = {}
+    else:
+        with open(STORE, "r") as f:
+            try:
+                data = json.load(f)
+            except json.JSONDecodeError:
+                data = {}
     data.setdefault("messages", [])
     data.setdefault("requests", [])
     data.setdefault("friends", {})
+    data.setdefault("tokens", {})    # token -> email (per-user identity)
+    data.setdefault("invites", {})   # code  -> {inviter, used, ts}
     return data
 
 
@@ -112,6 +116,76 @@ def respond_request(user: str, from_email: str, accept: bool = True) -> Dict:
 
 def list_friends(user: str) -> List[str]:
     return list(_load()["friends"].get(_norm(user), []))
+
+
+# ── identity: per-user tokens + invite links ──────────────────────────────
+
+def _add_friend(data: Dict, a: str, b: str) -> None:
+    data["friends"].setdefault(a, [])
+    data["friends"].setdefault(b, [])
+    if b not in data["friends"][a]:
+        data["friends"][a].append(b)
+    if a not in data["friends"][b]:
+        data["friends"][b].append(a)
+
+
+def token_email(token: str) -> Optional[str]:
+    """Resolve a bearer token to its owner's email (identity), or None."""
+    if not token:
+        return None
+    return _load()["tokens"].get(token)
+
+
+def mint_token(email: str) -> str:
+    """Return this email's personal token, creating one if needed (idempotent)."""
+    email = _norm(email)
+    data = _load()
+    for tok, owner in data["tokens"].items():
+        if owner == email:
+            return tok
+    tok = "usr_" + secrets.token_urlsafe(24)
+    data["tokens"][tok] = email
+    _save(data)
+    return tok
+
+
+def create_invite(inviter_email: str) -> Dict:
+    """Inviter (already a user) mints a one-time invite code."""
+    inviter_email = _norm(inviter_email)
+    data = _load()
+    code = secrets.token_urlsafe(9)
+    data["invites"][code] = {"inviter": inviter_email, "used": False, "ts": int(time.time())}
+    _save(data)
+    return {"code": code, "inviter": inviter_email}
+
+
+def redeem_invite(code: str, email: str) -> Dict:
+    """Invitee redeems a code with their email: get a personal token, auto-friend inviter."""
+    email = _norm(email)
+    if not email:
+        raise ValueError("your email is required to redeem")
+    data = _load()
+    inv = data["invites"].get(code)
+    if not inv:
+        raise ValueError("invalid invite code")
+    if inv["used"]:
+        raise ValueError("this invite has already been used")
+    inviter = inv["inviter"]
+    if email == inviter:
+        raise ValueError("you can't redeem your own invite")
+    # mint token for the invitee (reuse if they already have one)
+    tok = None
+    for t, owner in data["tokens"].items():
+        if owner == email:
+            tok = t
+    if tok is None:
+        tok = "usr_" + secrets.token_urlsafe(24)
+        data["tokens"][tok] = email
+    inv["used"] = True
+    inv["redeemed_by"] = email
+    _add_friend(data, email, inviter)  # invite implies mutual consent → auto-connect
+    _save(data)
+    return {"token": tok, "email": email, "connected_to": inviter}
 
 
 # ── messaging (friends only) ──────────────────────────────────────────────
