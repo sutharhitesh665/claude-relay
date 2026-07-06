@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: claude-relay
+    runtime: python
+    plan: free
+    buildCommand: ""                       # pure stdlib — nothing to install
+    startCommand: "python3 relay_server.py" # server binds to $PORT (Render sets it)
+    healthCheckPath: /health
+    envVars:
+      - key: RELAY_TOKEN
+        sync: false                         # set this in the Render dashboard

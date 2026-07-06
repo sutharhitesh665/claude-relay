@@ -1,0 +1,4 @@
+store.json
+*.log
+.relay_token
+__pycache__/
