@@ -225,6 +225,23 @@ def get_inbox(user: str, unread_only: bool = True, mark_read: bool = True) -> Li
     return out
 
 
+def get_conversation(user: str, peer: str, mark_read: bool = True) -> List[Dict]:
+    """Full message history between `user` and `peer`, oldest first. Marks incoming read."""
+    user, peer = _norm(user), _norm(peer)
+    data = _load()
+    out, changed = [], False
+    for m in data["messages"]:
+        if {m["from"], m["to"]} == {user, peer}:
+            out.append(dict(m))
+            if mark_read and m["to"] == user and not m["read"]:
+                m["read"] = True
+                changed = True
+    if changed:
+        _save(data)
+    out.sort(key=lambda m: m["ts"])
+    return out
+
+
 def list_threads(user: str) -> List[Dict]:
     user = _norm(user)
     data = _load()
